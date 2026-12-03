@@ -7,18 +7,18 @@ controller_1 = Controller(PRIMARY)
 # =====================================================================
 # HARDWARE
 # =====================================================================
-l_front = Motor(Ports.PORT2, GearSetting.RATIO_18_1, False)
-l_mid   = Motor(Ports.PORT3, GearSetting.RATIO_18_1, False)
-r_front = Motor(Ports.PORT1, GearSetting.RATIO_18_1, True)
-r_mid   = Motor(Ports.PORT12, GearSetting.RATIO_18_1, True)
-l_back  = Motor(Ports.PORT13, GearSetting.RATIO_18_1, False)
-r_back  = Motor(Ports.PORT11, GearSetting.RATIO_18_1, True)
+l_front = Motor(Ports.PORT2, GearSetting.RATIO_6_1, False)
+l_mid   = Motor(Ports.PORT3, GearSetting.RATIO_6_1, False)
+r_front = Motor(Ports.PORT1, GearSetting.RATIO_6_1, True)
+r_mid   = Motor(Ports.PORT12, GearSetting.RATIO_6_1, True)
+l_back  = Motor(Ports.PORT13, GearSetting.RATIO_6_1, False)
+r_back  = Motor(Ports.PORT11, GearSetting.RATIO_6_1, True)
 
 left_drive  = MotorGroup(l_front, l_mid, l_back)
 right_drive = MotorGroup(r_front, r_mid, r_back)
 four_bar = Motor(Ports.PORT9, GearSetting.RATIO_18_1, True)
 
-claw = Motor(Ports.PORT10, GearSetting.RATIO_18_1, False)
+claw = Motor(Ports.PORT10, GearSetting.RATIO_18_1, True)
 imu = Inertial(Ports.PORT4)
 
 # =====================================================================
@@ -38,8 +38,8 @@ AUTON_START = (0.0, 0.0, 0.0)
 
 # --- drivetrain geometry  ---
 WHEEL_DIAMETER = 3.25          # inches
-DRIVE_GEAR_RATIO = 1.0         # wheel turns per motor turn (external gearing)
-TRACK_WIDTH = 11.5             # inches between left and right wheel contact patches
+DRIVE_GEAR_RATIO = 0.6         # wheel turns per motor turn (external gearing)
+TRACK_WIDTH = 12.5             # inches between left and right wheel contact patches
 IN_PER_DEG = DRIVE_GEAR_RATIO * math.pi * WHEEL_DIAMETER / 360.0
 DRIVE_MAX_IPS = 200.0 * DRIVE_GEAR_RATIO * math.pi * WHEEL_DIAMETER / 60.0  # 200 rpm cartridge
 
@@ -99,9 +99,6 @@ CLAW_HOLD_POWER = 12           # trickle power to keep the grip without cooking 
 CLAW_STALL_DPS = 15.0
 CLAW_STALL_GRACE_MS = 150
 CLAW_STALL_MS = 120
-# Claw position (degrees) when fully closed on NOTHING. If set, a stall near this position is treated
-# as "closed on empty": the claw is held in place instead of getting the trickle grip power.
-# Measure it by closing the claw on air and reading the claw value on the brain screen.
 CLAW_EMPTY_CLOSED_DEG = None
 CLAW_EMPTY_TOL_DEG = 15.0
 
