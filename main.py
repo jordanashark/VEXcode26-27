@@ -18,7 +18,7 @@ left_drive  = MotorGroup(l_front, l_mid, l_back)
 right_drive = MotorGroup(r_front, r_mid, r_back)
 four_bar = Motor(Ports.PORT9, GearSetting.RATIO_18_1, True)
 
-claw = Motor(Ports.PORT10, GearSetting.RATIO_18_1, True)
+claw = Motor(Ports.PORT10, GearSetting.RATIO_6_1, True)
 imu = Inertial(Ports.PORT4)
 
 # =====================================================================
@@ -103,7 +103,7 @@ CLAW_EMPTY_CLOSED_DEG = None
 CLAW_EMPTY_TOL_DEG = 15.0
 
 # --- logging ---
-LOG_TO_SD = True               # needs an SD card in the brain; falls back to console only
+LOG_TO_SD = False               # needs an SD card in the brain; falls back to console only
 LOG_FILE = "auton_log.csv"
 LOG_FLUSH_ROWS = 60
 LOG_PRINT_EVERY = 5            # print every Nth row to the terminal
