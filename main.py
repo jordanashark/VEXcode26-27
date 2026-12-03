@@ -22,15 +22,19 @@ claw = Motor(Ports.PORT10, GearSetting.RATIO_18_1, False)
 imu = Inertial(Ports.PORT4)
 
 # =====================================================================
-# CONFIG  
+# CONFIG
 # =====================================================================
 # --- driver control ---
 DEADBAND = 5
-LOG_STRENGTH = 9
+EXPO_STRENGTH = 2.0            # 0 = linear; higher = finer control near center, steeper near full stick
 SINGLE_ARCADE = 0
 SPLIT_ARCADE = 1
 drive_mode = SINGLE_ARCADE
-DRIVER_SLEW_PER_S = 400.0      # %/s the stick command may rise (decel is instant)
+DRIVER_SLEW_PER_S = 400.0      # %/s the stick command may rise
+DRIVER_DECEL_PER_S = 600.0     # %/s the stick command may fall (softens stops, helps a tall four bar)
+
+# --- autonomous start pose (x, y, heading in degrees); odometry is reset to this when auton begins ---
+AUTON_START = (0.0, 0.0, 0.0)
 
 # --- drivetrain geometry  ---
 WHEEL_DIAMETER = 3.25          # inches
@@ -40,16 +44,18 @@ IN_PER_DEG = DRIVE_GEAR_RATIO * math.pi * WHEEL_DIAMETER / 360.0
 DRIVE_MAX_IPS = 200.0 * DRIVE_GEAR_RATIO * math.pi * WHEEL_DIAMETER / 60.0  # 200 rpm cartridge
 
 # --- sensor fusion ---
-IMU_WEIGHT = 0.98              # trust in IMU heading change vs wheel-derived heading change
-SLIP_THRESHOLD_DEG = 4.0       # per update; bigger disagreement = wheels slipped, use IMU 100%
+# With a healthy IMU, heading comes straight from the IMU. Wheels only supply distance.
+# With no IMU, heading falls back to wheel encoders.
+SLIP_THRESHOLD_DEG = 4.0       # per update; IMU vs wheel heading change disagreement above this flags wheel slip
 
 # --- drive motion (profile + PID + feedforward) ---
 DRIVE_CRUISE_IPS = 0.65 * DRIVE_MAX_IPS
 DRIVE_ACCEL_IPS2 = 45.0
 DRIVE_KV = 100.0 / DRIVE_MAX_IPS   # % power per in/s of profile velocity
 DRIVE_KP = 4.0
-DRIVE_KI = 0.0
+DRIVE_KI = 1.0                 # small KI helps close the last inch against static friction
 DRIVE_KD = 0.2
+DRIVE_MIN_POWER = 8.0          # % floor applied after the profile ends, until inside tolerance
 HEAD_KP = 2.0                  # heading-hold during straight drives
 HEAD_KD = 0.1
 HEAD_MAX = 30.0                # max steering correction (%)
@@ -93,6 +99,11 @@ CLAW_HOLD_POWER = 12           # trickle power to keep the grip without cooking 
 CLAW_STALL_DPS = 15.0
 CLAW_STALL_GRACE_MS = 150
 CLAW_STALL_MS = 120
+# Claw position (degrees) when fully closed on NOTHING. If set, a stall near this position is treated
+# as "closed on empty": the claw is held in place instead of getting the trickle grip power.
+# Measure it by closing the claw on air and reading the claw value on the brain screen.
+CLAW_EMPTY_CLOSED_DEG = None
+CLAW_EMPTY_TOL_DEG = 15.0
 
 # --- logging ---
 LOG_TO_SD = True               # needs an SD card in the brain; falls back to console only
@@ -125,15 +136,23 @@ def wrap_180(angle):
 
 
 def apply_deadband(value):
-    return 0 if abs(value) < DEADBAND else value
+    """Zero inside the deadband, and rescale the rest so output starts from 0 at the edge (no jump)."""
+    mag = abs(value)
+    if mag < DEADBAND:
+        return 0
+    scaled = (mag - DEADBAND) * 100.0 / (100.0 - DEADBAND)
+    return scaled if value > 0 else -scaled
 
 
-def log_scale(value):
+def expo_scale(value):
+    """Exponential stick curve: fine control at low speed, full range at full stick."""
     if value == 0:
         return 0
+    if EXPO_STRENGTH == 0:
+        return value
     sign = 1 if value > 0 else -1
     x = min(abs(value), 100) / 100.0
-    scaled = math.log(1 + LOG_STRENGTH * x) / math.log(1 + LOG_STRENGTH)
+    scaled = (math.exp(EXPO_STRENGTH * x) - 1.0) / (math.exp(EXPO_STRENGTH) - 1.0)
     return sign * scaled * 100
 
 
@@ -210,6 +229,27 @@ class SettleDetector:
         else:
             self.timer = 0.0
         return self.timer >= self.settle_ms
+
+
+class StallDetector:
+    """True once speed stays below vel_thresh for stall_ms, ignoring the first grace_ms after reset()."""
+    def __init__(self, vel_thresh, grace_ms, stall_ms):
+        self.vel_thresh = vel_thresh
+        self.grace_ms = grace_ms
+        self.stall_ms = stall_ms
+        self.t0 = 0
+        self.stalled_ms = 0.0
+
+    def reset(self, t_ms):
+        self.t0 = t_ms
+        self.stalled_ms = 0.0
+
+    def update(self, t_ms, vel, dt_ms):
+        if (t_ms - self.t0) > self.grace_ms and abs(vel) < self.vel_thresh:
+            self.stalled_ms += dt_ms
+        else:
+            self.stalled_ms = 0.0
+        return self.stalled_ms >= self.stall_ms
 
 
 class TrapezoidProfile:
@@ -298,9 +338,11 @@ class Odometry:
         self.theta = 0.0           # degrees, continuous (not wrapped)
         self.v = 0.0               # in/s, filtered
         self.omega = 0.0           # deg/s, filtered
-        self.imu_rotation = 0.0
+        self.imu_rotation = 0.0    # raw IMU rotation
+        self.imu_offset = 0.0      # theta = imu_rotation + imu_offset while the IMU is healthy
         self.imu_ok = False
         self.slipping = False
+        self.busy = False          # True while reset() is rewriting state; update() skips
         self.last_l = 0.0
         self.last_r = 0.0
         self.last_imu = 0.0
@@ -312,20 +354,27 @@ class Odometry:
         return l * IN_PER_DEG, r * IN_PER_DEG
 
     def reset(self, x=0.0, y=0.0, theta=0.0):
+        self.busy = True
+        wait(15, MSEC)             # let any in-flight update() from the odometry thread finish
         self.imu_ok = imu.installed() and not imu.is_calibrating()
         if self.imu_ok:
-            imu.set_rotation(theta, DEGREES)
-            self.imu_rotation = theta
-            self.last_imu = theta
+            raw = imu.rotation(DEGREES)
+            self.imu_rotation = raw
+            self.last_imu = raw
+            self.imu_offset = theta - raw
         self.x = x
         self.y = y
         self.theta = theta
         self.v = 0.0
         self.omega = 0.0
+        self.slipping = False
         self.last_l, self.last_r = self._wheels()
         self.last_t = now_ms()
+        self.busy = False
 
     def update(self):
+        if self.busy:
+            return
         t = now_ms()
         dt = (t - self.last_t) / 1000.0
         if dt <= 0:
@@ -343,21 +392,19 @@ class Odometry:
 
         if self.imu_ok:
             rot = imu.rotation(DEGREES)
-            imu_dth = rot - self.last_imu
+            dth = rot - self.last_imu
             self.last_imu = rot
             self.imu_rotation = rot
-            w = IMU_WEIGHT
-            self.slipping = abs(imu_dth - enc_dth) > SLIP_THRESHOLD_DEG
-            if self.slipping:
-                w = 1.0
-            dth = w * imu_dth + (1.0 - w) * enc_dth
+            self.slipping = abs(dth - enc_dth) > SLIP_THRESHOLD_DEG
+            new_theta = rot + self.imu_offset            # heading is the IMU's, not a blend
         else:
             dth = enc_dth
+            new_theta = self.theta + dth
 
         mid = math.radians(self.theta + dth / 2.0)
         self.x += d * math.sin(mid)
         self.y += d * math.cos(mid)
-        self.theta += dth
+        self.theta = new_theta
 
         self.v = 0.7 * self.v + 0.3 * (d / dt)
         self.omega = 0.7 * self.omega + 0.3 * (dth / dt)
@@ -367,6 +414,28 @@ odom = Odometry()
 log = Logger(LOG_FILE)
 odom_thread = None
 
+# The odometry thread is the ONLY writer to the brain screen. Other code sets status_text instead.
+status_text = ""
+
+
+def set_status(text):
+    global status_text
+    status_text = text
+
+
+def imu_status_text():
+    if not odom.imu_ok:
+        return "NO IMU - ENCODERS ONLY"
+    if odom.slipping:
+        return "IMU OK  (wheel slip)"
+    return "IMU OK"
+
+
+def warn_if_no_imu():
+    if not odom.imu_ok:
+        print("WARNING: IMU unavailable - heading is from wheel encoders only")
+        controller_1.rumble("---")
+
 
 def odometry_loop():
     tick = 0
@@ -374,10 +443,14 @@ def odometry_loop():
         odom.update()
         tick += 1
         if tick % 25 == 0:   # ~4 Hz status
+            brain.screen.set_cursor(1, 1)
+            brain.screen.print("%-34s" % status_text)
             brain.screen.set_cursor(3, 1)
             brain.screen.print("%-34s" % ("X %.1f  Y %.1f  H %.1f" % (odom.x, odom.y, odom.theta)))
             brain.screen.set_cursor(4, 1)
             brain.screen.print("%-34s" % ("4bar %.0f  claw %.0f" % (four_bar.position(DEGREES), claw.position(DEGREES))))
+            brain.screen.set_cursor(5, 1)
+            brain.screen.print("%-34s" % imu_status_text())
         wait(10, MSEC)
 
 
@@ -404,7 +477,7 @@ def drive_arcade(forward, turn):
         right_drive.spin(FORWARD, right_power, PERCENT)
 
 
-dist_pid = PID(DRIVE_KP, DRIVE_KI, DRIVE_KD, i_zone=3.0, i_max=15.0)
+dist_pid = PID(DRIVE_KP, DRIVE_KI, DRIVE_KD, i_zone=3.0, i_max=10.0)
 head_pid = PID(HEAD_KP, 0.0, HEAD_KD)
 turn_pid = PID(TURN_KP, TURN_KI, TURN_KD, i_zone=TURN_I_ZONE, i_max=TURN_I_MAX)
 fwd_slew = SlewLimiter(DRIVE_SLEW_PER_S)
@@ -453,6 +526,10 @@ def drive_distance(inches, max_ips=None, accel=None, timeout_ms=None, tol=DRIVE_
 
         out = DRIVE_KV * sv + dist_pid.update(err, dt)
         out = clamp(out, -100, 100)
+        # Once the profile is done, don't let the output fall below what it takes to overcome
+        # static friction while we're still outside tolerance.
+        if elapsed >= profile.total and abs(final_err) > tol and abs(out) < DRIVE_MIN_POWER:
+            out = DRIVE_MIN_POWER if final_err > 0 else -DRIVE_MIN_POWER
         out = fwd_slew.update(out, dt)
         steer = clamp(head_pid.update(wrap_180(h0 - odom.theta), dt), -HEAD_MAX, HEAD_MAX)
         drive_arcade(out, steer)
@@ -575,36 +652,49 @@ def four_bar_goto(target_deg, timeout_ms=1500, max_power=100):
 
 
 # =====================================================================
-# CLAW 
+# CLAW
 # =====================================================================
 claw_gripping = False
+claw_stall = StallDetector(CLAW_STALL_DPS, CLAW_STALL_GRACE_MS, CLAW_STALL_MS)
 
 
 def _claw_run(forward, power, timeout_ms):
     claw.spin(FORWARD if forward else REVERSE, power, PERCENT)
     start = now_ms()
     last = start
-    stalled_ms = 0
+    claw_stall.reset(start)
     while (now_ms() - start) < timeout_ms:
         wait(10, MSEC)
         t = now_ms()
         dt_ms = t - last
         last = t
-        if (t - start) > CLAW_STALL_GRACE_MS and abs(claw.velocity(DPS)) < CLAW_STALL_DPS:
-            stalled_ms += dt_ms
-        else:
-            stalled_ms = 0
-        if stalled_ms >= CLAW_STALL_MS:
+        if claw_stall.update(t, claw.velocity(DPS), dt_ms):
             return True
     return False
 
 
-def claw_close(timeout_ms=900):
+def _claw_closed_on_nothing():
+    if CLAW_EMPTY_CLOSED_DEG is None:
+        return False
+    return abs(claw.position(DEGREES) - CLAW_EMPTY_CLOSED_DEG) < CLAW_EMPTY_TOL_DEG
+
+
+def _claw_after_close(stalled):
+    """Trickle-grip only if the claw actually stalled on something. Otherwise just hold position."""
     global claw_gripping
+    if stalled and not _claw_closed_on_nothing():
+        claw.spin(FORWARD, CLAW_HOLD_POWER, PERCENT)
+        claw_gripping = True
+    else:
+        claw.stop(HOLD)
+        claw_gripping = False
+
+
+def claw_close(timeout_ms=900):
     stalled = _claw_run(True, CLAW_CLOSE_POWER, timeout_ms)
-    claw.spin(FORWARD, CLAW_HOLD_POWER, PERCENT)
-    claw_gripping = True
-    log.row("claw_close_stall" if stalled else "claw_close_timeout", 0, claw.position(DEGREES), 0, CLAW_HOLD_POWER)
+    _claw_after_close(stalled)
+    log.row("claw_close_stall" if stalled else "claw_close_timeout", 0, claw.position(DEGREES), 0,
+            CLAW_HOLD_POWER if claw_gripping else 0)
     return stalled
 
 
@@ -627,6 +717,9 @@ def show_mode():
         controller_1.screen.print("Single Arcade (L)")
     else:
         controller_1.screen.print("Split Arcade")
+    if not odom.imu_ok:
+        controller_1.screen.set_cursor(2, 1)
+        controller_1.screen.print("NO IMU - ENC ONLY")
 
 
 # =====================================================================
@@ -634,12 +727,12 @@ def show_mode():
 # =====================================================================
 def pre_auton():
     global odom_thread
+    set_status("Calibrating IMU...")
     set_drive_stopping(BRAKE)
     left_drive.set_velocity(0, PERCENT)
     right_drive.set_velocity(0, PERCENT)
     four_bar.set_stopping(HOLD)
     claw.set_stopping(HOLD)
-    show_mode()
 
     # IMU must sit still while it calibrates (~2 s)
     if imu.installed():
@@ -655,14 +748,21 @@ def pre_auton():
     for m in (l_front, l_mid, l_back, r_front, r_mid, r_back):
         m.set_position(0, DEGREES)
 
-    odom.reset(0.0, 0.0, 0.0)
+    odom.reset(AUTON_START[0], AUTON_START[1], AUTON_START[2])
     if odom_thread is None:
         odom_thread = Thread(odometry_loop)
 
+    warn_if_no_imu()
+    show_mode()
+    set_status("Ready")
+
 
 def autonomous():
-    brain.screen.clear_screen()
-    brain.screen.print("Autonomous Running")
+    set_status("Autonomous Running")
+
+    # Fresh pose at the start of auton (also retries the IMU if it wasn't ready in pre_auton)
+    odom.reset(AUTON_START[0], AUTON_START[1], AUTON_START[2])
+    warn_if_no_imu()
     log.start()
 
     # Put HERE ---
@@ -670,19 +770,21 @@ def autonomous():
     # ---------------------------------------------------------------
 
     log.flush()
+    set_status("Autonomous Done")
 
 
 def usercontrol():
     global drive_mode, claw_gripping
+    set_status("Driver Control")
     set_drive_stopping(BRAKE)
     last_a = False
     show_mode()
 
-    fwd_slew_d = SlewLimiter(DRIVER_SLEW_PER_S)
-    turn_slew_d = SlewLimiter(DRIVER_SLEW_PER_S)
+    fwd_slew_d = SlewLimiter(DRIVER_SLEW_PER_S, DRIVER_DECEL_PER_S)
+    turn_slew_d = SlewLimiter(DRIVER_SLEW_PER_S, DRIVER_DECEL_PER_S)
     fb_slew_d = SlewLimiter(FOUR_BAR_SLEW_PER_S)
     fb_state = 0          # -1 down, 0 holding, 1 up
-    claw_state = "idle"
+    claw_state = "idle"   # idle, closing, close_done, opening, open_done, holding
     last_t = now_ms()
 
     while True:
@@ -704,8 +806,8 @@ def usercontrol():
             fwd_raw = controller_1.axis3.position()
             turn_raw = controller_1.axis1.position()
 
-        forward = log_scale(apply_deadband(fwd_raw))
-        turn = log_scale(apply_deadband(turn_raw))
+        forward = expo_scale(apply_deadband(fwd_raw))
+        turn = expo_scale(apply_deadband(turn_raw))
         forward = fwd_slew_d.update(forward, dt)
         turn = turn_slew_d.update(turn, dt)
         drive_arcade(forward, turn)
@@ -734,17 +836,29 @@ def usercontrol():
             four_bar.spin(FORWARD, fb_cmd, PERCENT)
             fb_state = 1 if target > 0 else -1
 
-        # ----- claw: L1 close, L2 open, trickle-hold after closing -----
+        # ----- claw: L1 close, L2 open; stall-protected; trickle-grip only after a real grip -----
         close_btn = controller_1.buttonL1.pressing()
         open_btn = controller_1.buttonL2.pressing()
         if close_btn and not open_btn:
-            claw.spin(FORWARD, CLAW_CLOSE_POWER, PERCENT)
-            claw_gripping = True
-            claw_state = "closing"
+            if claw_state != "closing" and claw_state != "close_done":
+                claw_state = "closing"
+                claw_gripping = False
+                claw_stall.reset(t)
+            if claw_state == "closing":
+                claw.spin(FORWARD, CLAW_CLOSE_POWER, PERCENT)
+                if claw_stall.update(t, claw.velocity(DPS), dt * 1000.0):
+                    _claw_after_close(True)     # drops to trickle grip (or plain hold if closed on nothing)
+                    claw_state = "close_done"
         elif open_btn and not close_btn:
-            claw.spin(REVERSE, CLAW_OPEN_POWER, PERCENT)
             claw_gripping = False
-            claw_state = "opening"
+            if claw_state != "opening" and claw_state != "open_done":
+                claw_state = "opening"
+                claw_stall.reset(t)
+            if claw_state == "opening":
+                claw.spin(REVERSE, CLAW_OPEN_POWER, PERCENT)
+                if claw_stall.update(t, claw.velocity(DPS), dt * 1000.0):
+                    claw.stop(HOLD)             # hit the open stop: stop pushing against it
+                    claw_state = "open_done"
         elif claw_gripping:
             claw.spin(FORWARD, CLAW_HOLD_POWER, PERCENT)
             claw_state = "holding"
