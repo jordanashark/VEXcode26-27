@@ -18,7 +18,7 @@ left_drive  = MotorGroup(l_front, l_mid, l_back)
 right_drive = MotorGroup(r_front, r_mid, r_back)
 four_bar = Motor(Ports.PORT6, GearSetting.RATIO_18_1, True)
 
-claw = Motor(Ports.PORT5, GearSetting.RATIO_6_1, True)
+claw = Motor(Ports.PORT5, GearSetting.RATIO_18_1, True)
 imu = Inertial(Ports.PORT4)
 
 # =====================================================================
@@ -31,7 +31,7 @@ SINGLE_ARCADE = 0
 SPLIT_ARCADE = 1
 drive_mode = SINGLE_ARCADE
 DRIVER_SLEW_PER_S = 400.0      # %/s the stick command may rise
-DRIVER_DECEL_PER_S = 600.0     # %/s the stick command may fall (softens stops, helps a tall four bar)
+DRIVER_DECEL_PER_S = 400.0     # %/s the stick command may fall (softens stops, helps a tall four bar)
 
 # --- autonomous start pose (x, y, heading in degrees); odometry is reset to this when auton begins ---
 AUTON_START = (0.0, 0.0, 0.0)
@@ -41,7 +41,7 @@ WHEEL_DIAMETER = 3.25          # inches
 DRIVE_GEAR_RATIO = 0.6         # wheel turns per motor turn (external gearing)
 TRACK_WIDTH = 12.5             # inches between left and right wheel contact patches
 IN_PER_DEG = DRIVE_GEAR_RATIO * math.pi * WHEEL_DIAMETER / 360.0
-DRIVE_MAX_IPS = 200.0 * DRIVE_GEAR_RATIO * math.pi * WHEEL_DIAMETER / 60.0  # 200 rpm cartridge
+DRIVE_MAX_IPS = 600.0 * DRIVE_GEAR_RATIO * math.pi * WHEEL_DIAMETER / 60.0  # 600 rpm blue cartridge
 
 # --- sensor fusion ---
 # With a healthy IMU, heading comes straight from the IMU. Wheels only supply distance.
@@ -66,12 +66,12 @@ DRIVE_SETTLE_MS = 120
 DRIVE_EXTRA_TIMEOUT_MS = 1200
 
 # --- turning ---
-TURN_KP = 1.4
+TURN_KP = 1.0
 TURN_KI = 0.03
-TURN_KD = 0.12
-TURN_I_ZONE = 10.0
+TURN_KD = 0.10
+TURN_I_ZONE = 15.0
 TURN_I_MAX = 12.0
-TURN_MAX_POWER = 80.0
+TURN_MAX_POWER = 60.0
 TURN_SLEW_PER_S = 600.0
 TURN_TOL_DEG = 1.0
 TURN_SETTLE_VEL = 5.0          # deg/s
@@ -105,7 +105,7 @@ CLAW_EMPTY_CLOSED_DEG = None
 CLAW_EMPTY_TOL_DEG = 15.0
 
 # --- logging ---
-LOG_TO_SD = False               # needs an SD card in the brain; falls back to console only
+LOG_TO_SD = True               # needs an SD card in the brain; falls back to console only
 LOG_FILE = "auton_log.csv"
 LOG_FLUSH_ROWS = 60
 LOG_PRINT_EVERY = 5            # print every Nth row to the terminal
@@ -357,7 +357,7 @@ class Odometry:
         wait(15, MSEC)             # let any in-flight update() from the odometry thread finish
         self.imu_ok = imu.installed() and not imu.is_calibrating()
         if self.imu_ok:
-            raw = imu.rotation(DEGREES)
+            raw = -imu.rotation(DEGREES)
             self.imu_rotation = raw
             self.last_imu = raw
             self.imu_offset = theta - raw
@@ -390,7 +390,7 @@ class Odometry:
         enc_dth = math.degrees((dl - dr) / TRACK_WIDTH)   # right farther than left = turning left = negative
 
         if self.imu_ok:
-            rot = imu.rotation(DEGREES)
+            rot = -imu.rotation(DEGREES)
             dth = rot - self.last_imu
             self.last_imu = rot
             self.imu_rotation = rot
@@ -765,6 +765,7 @@ def autonomous():
     log.start()
 
     # Put HERE ---
+    turn_by(360, timeout_ms=12000)
 
     # ---------------------------------------------------------------
 
