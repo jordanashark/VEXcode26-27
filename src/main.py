@@ -29,7 +29,7 @@ DEADBAND = 5
 EXPO_STRENGTH = 2.0            # 0 = linear; higher = finer control near center, steeper near full stick
 SINGLE_ARCADE = 0
 SPLIT_ARCADE = 1
-drive_mode = SINGLE_ARCADE
+drive_mode = SPLIT_ARCADE
 DRIVER_SLEW_PER_S = 400.0      # %/s the stick command may rise
 DRIVER_DECEL_PER_S = 400.0     # %/s the stick command may fall (softens stops, helps a tall four bar)
 
@@ -95,8 +95,8 @@ FOUR_BAR_DOWN_POWER = 40        # slower than up, since gravity helps going down
 FOUR_BAR_DECEL_PER_S = 200.0    # %/s the command may fall when you let go
 
 # --- claw ---
-CLAW_CLOSE_POWER = 70
-CLAW_OPEN_POWER = 50
+CLAW_CLOSE_POWER = 30
+CLAW_OPEN_POWER = 30
 CLAW_HOLD_POWER = 12           # trickle power to keep the grip without cooking the motor
 CLAW_STALL_DPS = 15.0
 CLAW_STALL_GRACE_MS = 150
@@ -814,8 +814,8 @@ def usercontrol():
 
         # ----- four bar: R1 up, R2 down, HOLD when released -----
         
-        up = controller_1.buttonR1.pressing()
-        down = controller_1.buttonR2.pressing()
+        up = controller_1.buttonR2.pressing()
+        down = controller_1.buttonR1.pressing()
         pos = four_bar.position(DEGREES)
         if FOUR_BAR_LIMITS_ENABLED:
             if pos >= FOUR_BAR_MAX_DEG:
