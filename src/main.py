@@ -9,10 +9,10 @@ controller_1 = Controller(PRIMARY)
 # =====================================================================
 l_front = Motor(Ports.PORT20, GearSetting.RATIO_6_1, True)
 l_mid   = Motor(Ports.PORT9, GearSetting.RATIO_6_1, True)
-r_front = Motor(Ports.PORT12, GearSetting.RATIO_6_1, True)
-r_mid   = Motor(Ports.PORT2, GearSetting.RATIO_6_1, True)
+r_front = Motor(Ports.PORT12, GearSetting.RATIO_6_1, False)
+r_mid   = Motor(Ports.PORT2, GearSetting.RATIO_6_1, False)
 l_back  = Motor(Ports.PORT19, GearSetting.RATIO_6_1, True)
-r_back  = Motor(Ports.PORT11, GearSetting.RATIO_6_1, True)
+r_back  = Motor(Ports.PORT11, GearSetting.RATIO_6_1, False)
 
 left_drive  = MotorGroup(l_front, l_mid, l_back)
 right_drive = MotorGroup(r_front, r_mid, r_back)
@@ -24,6 +24,8 @@ imu = Inertial(Ports.PORT1)
 # =====================================================================
 # CONFIG
 # =====================================================================
+
+IMU_SIGN = 1   # +1 = standard IMU mounting (clockwise positive). Use -1 only if the IMU is mounted upside down.
 # --- driver control ---
 DEADBAND = 5
 EXPO_STRENGTH = 2.0            # 0 = linear; higher = finer control near center, steeper near full stick
@@ -357,7 +359,7 @@ class Odometry:
         wait(15, MSEC)             # let any in-flight update() from the odometry thread finish
         self.imu_ok = imu.installed() and not imu.is_calibrating()
         if self.imu_ok:
-            raw = -imu.rotation(DEGREES)
+            raw = IMU_SIGN * imu.rotation(DEGREES)
             self.imu_rotation = raw
             self.last_imu = raw
             self.imu_offset = theta - raw
@@ -390,7 +392,7 @@ class Odometry:
         enc_dth = math.degrees((dl - dr) / TRACK_WIDTH)   # right farther than left = turning left = negative
 
         if self.imu_ok:
-            rot = -imu.rotation(DEGREES)
+            rot = IMU_SIGN * imu.rotation(DEGREES)
             dth = rot - self.last_imu
             self.last_imu = rot
             self.imu_rotation = rot
@@ -803,8 +805,8 @@ def usercontrol():
             fwd_raw = controller_1.axis3.position()
             turn_raw = controller_1.axis4.position()
         else:
-            fwd_raw = controller_1.axis1.position()
-            turn_raw = controller_1.axis3.position()
+            fwd_raw = controller_1.axis2.position()
+            turn_raw = controller_1.axis4.position()
 
         forward = expo_scale(apply_deadband(fwd_raw))
         turn = expo_scale(apply_deadband(turn_raw))
