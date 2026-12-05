@@ -7,19 +7,19 @@ controller_1 = Controller(PRIMARY)
 # =====================================================================
 # HARDWARE
 # =====================================================================
-l_front = Motor(Ports.PORT12, GearSetting.RATIO_6_1, False)
-l_mid   = Motor(Ports.PORT2, GearSetting.RATIO_6_1, False)
-r_front = Motor(Ports.PORT20, GearSetting.RATIO_6_1, True)
-r_mid   = Motor(Ports.PORT9, GearSetting.RATIO_6_1, True)
-l_back  = Motor(Ports.PORT11, GearSetting.RATIO_6_1, False)
-r_back  = Motor(Ports.PORT19, GearSetting.RATIO_6_1, True)
+l_front = Motor(Ports.PORT20, GearSetting.RATIO_6_1, True)
+l_mid   = Motor(Ports.PORT9, GearSetting.RATIO_6_1, True)
+r_front = Motor(Ports.PORT12, GearSetting.RATIO_6_1, True)
+r_mid   = Motor(Ports.PORT2, GearSetting.RATIO_6_1, True)
+l_back  = Motor(Ports.PORT19, GearSetting.RATIO_6_1, True)
+r_back  = Motor(Ports.PORT11, GearSetting.RATIO_6_1, True)
 
 left_drive  = MotorGroup(l_front, l_mid, l_back)
 right_drive = MotorGroup(r_front, r_mid, r_back)
-four_bar = Motor(Ports.PORT6, GearSetting.RATIO_18_1, True)
+four_bar = Motor(Ports.PORT10, GearSetting.RATIO_18_1, True)
 
-claw = Motor(Ports.PORT10, GearSetting.RATIO_18_1, True)
-imu = Inertial(Ports.PORT4)
+claw = Motor(Ports.PORT3, GearSetting.RATIO_18_1, True)
+imu = Inertial(Ports.PORT1)
 
 # =====================================================================
 # CONFIG
