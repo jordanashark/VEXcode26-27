@@ -28,7 +28,7 @@ imu = Inertial(Ports.PORT1)
 IMU_SIGN = 1   # +1 = standard IMU mounting (clockwise positive). Use -1 only if the IMU is mounted upside down.
 # --- driver control ---
 DEADBAND = 5
-EXPO_STRENGTH = 2.0            # 0 = linear; higher = finer control near center, steeper near full stick
+EXPO_STRENGTH = 3.0            # 0 = linear; higher = finer control near center, steeper near full stick
 SINGLE_ARCADE = 0
 SPLIT_ARCADE = 1
 drive_mode = SPLIT_ARCADE
@@ -80,7 +80,7 @@ TURN_SETTLE_VEL = 5.0          # deg/s
 TURN_SETTLE_MS = 120
 
 # --- four bar ---
-FOUR_BAR_MANUAL_POWER = 100
+FOUR_BAR_MANUAL_POWER = 70
 FOUR_BAR_SLEW_PER_S = 500.0
 FOUR_BAR_KP = 0.6
 FOUR_BAR_KI = 0.0
@@ -805,8 +805,8 @@ def usercontrol():
             fwd_raw = controller_1.axis3.position()
             turn_raw = controller_1.axis4.position()
         else:
-            fwd_raw = controller_1.axis2.position()
-            turn_raw = controller_1.axis4.position()
+            fwd_raw = controller_1.axis3.position()
+            turn_raw = controller_1.axis1.position()
 
         forward = expo_scale(apply_deadband(fwd_raw))
         turn = expo_scale(apply_deadband(turn_raw))
