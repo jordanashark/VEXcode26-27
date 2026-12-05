@@ -765,7 +765,7 @@ def autonomous():
     log.start()
 
     # Put HERE ---
-    turn_by(360, timeout_ms=12000)
+    drive_distance(6)
 
     # ---------------------------------------------------------------
 
@@ -803,8 +803,8 @@ def usercontrol():
             fwd_raw = controller_1.axis3.position()
             turn_raw = controller_1.axis4.position()
         else:
-            fwd_raw = controller_1.axis3.position()
-            turn_raw = controller_1.axis1.position()
+            fwd_raw = controller_1.axis1.position()
+            turn_raw = controller_1.axis3.position()
 
         forward = expo_scale(apply_deadband(fwd_raw))
         turn = expo_scale(apply_deadband(turn_raw))
